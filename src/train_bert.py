@@ -5,6 +5,7 @@ Saves the model to models/distilbert-sentiment/
 """
 
 import os
+import sys
 import pandas as pd
 import numpy as np
 from sklearn.model_selection import train_test_split
@@ -17,12 +18,19 @@ from transformers import (
     DataCollatorWithPadding,
     EarlyStoppingCallback,
 )
+
+# FIX 1: Prevent Python from confusing the local 'src/evaluate.py' 
+# with the official Hugging Face 'evaluate' library.
+if "src" in sys.path[0] or "." in sys.path[0]:
+    sys.path.pop(0)
+
 import evaluate as hf_evaluate
 
 MODEL_NAME = "distilbert-base-uncased"
 OUTPUT_DIR = "models/distilbert-sentiment"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
+# Load evaluation tools
 accuracy_metric = hf_evaluate.load("accuracy")
 f1_metric = hf_evaluate.load("f1")
 
@@ -63,6 +71,10 @@ def train(csv_path: str = "data/processed.csv"):
 
     model = AutoModelForSequenceClassification.from_pretrained(MODEL_NAME, num_labels=2)
 
+    # Check if a GPU is available to safely toggle fp16 stability acceleration
+    import torch
+    use_fp16 = torch.cuda.is_available()
+
     training_args = TrainingArguments(
         output_dir=OUTPUT_DIR,
         num_train_epochs=3,
@@ -71,13 +83,12 @@ def train(csv_path: str = "data/processed.csv"):
         warmup_steps=500,
         weight_decay=0.01,
         learning_rate=2e-5,
-        evaluation_strategy="epoch",
+        eval_strategy="epoch",  
         save_strategy="epoch",
         load_best_model_at_end=True,
         metric_for_best_model="f1",
-        logging_dir="models/logs",
         logging_steps=50,
-        fp16=True,          # Remove if no GPU
+        fp16=use_fp16,
         report_to="none",
     )
 
@@ -86,7 +97,7 @@ def train(csv_path: str = "data/processed.csv"):
         args=training_args,
         train_dataset=train_dataset,
         eval_dataset=eval_dataset,
-        tokenizer=tokenizer,
+        processing_class=tokenizer,  # <-- FIX 2: Changed from tokenizer=tokenizer for v4.40+
         data_collator=DataCollatorWithPadding(tokenizer),
         compute_metrics=compute_metrics,
         callbacks=[EarlyStoppingCallback(early_stopping_patience=2)],
